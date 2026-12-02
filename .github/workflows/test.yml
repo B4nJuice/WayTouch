@@ -1,0 +1,42 @@
+name: tests
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install shellcheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+      - name: Syntax + shellcheck
+        run: |
+          bash -n waytouch
+          shellcheck -S warning waytouch
+
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+    steps:
+      - name: Install build tools
+        run: |
+          # pacman 7's download sandbox (Landlock) is not permitted in containers.
+          sed -i '/^\[options\]/a DisableSandbox' /etc/pacman.conf
+          pacman -Syu --noconfirm --needed --disable-sandbox base-devel sudo
+          useradd -m builder || true
+          echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
+      - uses: actions/checkout@v4
+      - name: Build the package (arch=any; runtime deps not needed to build)
+        run: |
+          cp -r "$GITHUB_WORKSPACE" /home/builder/src
+          chown -R builder:builder /home/builder/src
+          # No -s: runtime deps plumtouch/fprintd are not in any repo and the
+          # scripts have no build step.
+          sudo -u builder bash -lc 'cd ~/src && makepkg -f --noconfirm --skipchecksums'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: waytouch-package
+          path: /home/builder/src/waytouch-*.pkg.tar.*
+          if-no-files-found: error
