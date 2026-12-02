@@ -43,16 +43,42 @@ monitored enrolment) first, then install WayTouch for the lock-screen piece. See
 - Never restore an old gigalocker image over the partition — see PlumTouch's
   [runbook](https://github.com/B4nJuice/PlumTouch/blob/main/docs/DECISION-AND-RUNBOOK.md).
 
-## Build
+## Install
 
-Pure userspace; CI lints and packages it. See [`docs/BUILDING.md`](docs/BUILDING.md).
-Install the built package (after PlumTouch), then:
+Install **[PlumTouch](https://github.com/B4nJuice/PlumTouch) first**, then get
+WayTouch one of these ways:
+
+**a) From a GitHub Release (quickest)** — download `waytouch-<ver>-any.pkg.tar.zst`
+from [Releases](https://github.com/B4nJuice/WayTouch/releases), then:
 
 ```sh
-sudo waytouch enroll           # hands over to PlumTouch to create/store the print
-sudo waytouch lock enable      # fingerprint unlocks hyprlock, password still works
-waytouch doctor                # sanity check
+sudo pacman -U waytouch-*.pkg.tar.zst
 ```
+
+**b) Via pacman, from a local repo (private, gets upgrades)** — see
+[Install with pacman](docs/INSTALL.md#install-with-pacman-local-repo). In short:
+once a `[touchid]` local repo holds the packages, `sudo pacman -S waytouch`
+pulls `plumtouch` in as a dependency automatically.
+
+**c) Build it yourself** — pure userspace, `makepkg -df`; see
+[`docs/BUILDING.md`](docs/BUILDING.md).
+
+## Usage
+
+```sh
+# fingerprints are created/stored by PlumTouch; this hands over to it:
+sudo waytouch enroll [finger]    # e.g. left-index-finger (default: right-index-finger)
+
+# turn fingerprint unlock on/off for your Wayland lock screen (hyprlock, …):
+sudo waytouch lock enable        # password stays a working fallback
+sudo waytouch lock disable       # revert (restores the PAM backup)
+waytouch lock status             # which lockers are wired
+
+waytouch doctor                  # check sensor, driver, fprintd and lockers
+```
+
+After `lock enable`, lock your session and touch the sensor — it unlocks; typing
+your password still works. Nothing is written to the Secure Enclave by WayTouch.
 
 ## Related
 

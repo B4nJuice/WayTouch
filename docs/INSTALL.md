@@ -61,3 +61,45 @@ Removing WayTouch does not touch PlumTouch, your kernel, or enrolled fingerprint
 If a match ever fails closed (the sensor stops answering until reboot), your
 password still works. Check PlumTouch's recovery notes
 ([runbook](https://github.com/B4nJuice/PlumTouch/blob/main/docs/DECISION-AND-RUNBOOK.md)).
+
+## Install with pacman (local repo)
+
+The AUR is public, so for a **private** project use a **local pacman repo**
+instead. One repo can hold PlumTouch *and* WayTouch; pacman then resolves
+dependencies (`waytouch` → `plumtouch` → `fprintd`) and handles upgrades.
+
+```sh
+# 1. a directory for your local repo
+mkdir -p ~/pacman/touchid && cd ~/pacman/touchid
+
+# 2. put the packages in it (from Releases, or your own build)
+cp /path/to/linux-asahi-sep-*.pkg.tar.* \
+   /path/to/plumtouch-*.pkg.tar.* \
+   /path/to/waytouch-*.pkg.tar.*  .
+
+# 3. build/refresh the repo database
+repo-add touchid.db.tar.zst *.pkg.tar.*
+```
+
+Add this once to `/etc/pacman.conf` (above the official repos is fine):
+
+```ini
+[touchid]
+SigLevel = Optional TrustAll
+Server = file:///home/YOUR_USER/pacman/touchid
+```
+
+Then:
+
+```sh
+sudo pacman -Sy
+sudo pacman -S waytouch      # pulls in plumtouch, and fprintd from the official repos
+# the kernel is its own package:
+sudo pacman -S linux-asahi-sep
+```
+
+To upgrade later: drop the newer `*.pkg.tar.*` into `~/pacman/touchid`, re-run
+`repo-add touchid.db.tar.zst *.pkg.tar.*`, then `sudo pacman -Syu`.
+
+A turnkey helper that does steps 1–3 from your downloaded packages is in
+`~/touchid-pacman-repo.sh` (created by the assistant on this machine).
