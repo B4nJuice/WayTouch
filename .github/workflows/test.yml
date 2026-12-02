@@ -32,9 +32,10 @@ jobs:
         run: |
           cp -r "$GITHUB_WORKSPACE" /home/builder/src
           chown -R builder:builder /home/builder/src
-          # No -s: runtime deps plumtouch/fprintd are not in any repo and the
-          # scripts have no build step.
-          sudo -u builder bash -lc 'cd ~/src && makepkg -f --noconfirm --skipchecksums'
+          # -d: skip the dependency check. Runtime deps plumtouch/fprintd are not
+          # in any repo, and the package has no build step (pure script), so we
+          # only need to produce the .pkg.tar — not install anything.
+          sudo -u builder bash -lc 'cd ~/src && makepkg -df --noconfirm --skipchecksums'
       - uses: actions/upload-artifact@v4
         with:
           name: waytouch-package
