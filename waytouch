@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# WayTouch — Touch ID at the Wayland lock screen on the Apple M1 under Linux.
+#
+# WayTouch is the DISPLAY layer: it wires the Wayland lock screen's PAM so a
+# fingerprint unlocks it, with your password kept as a fallback. It is fully
+# reversible and never writes to the Secure Enclave or the disk partition.
+#
+# Creating and storing fingerprints is PlumTouch's job. `waytouch enroll` is a
+# convenience that hands over to PlumTouch's monitored enroller — PlumTouch does
+# the actual enrolment. See https://github.com/B4nJuice/PlumTouch
+set -euo pipefail
+
+VERSION=0.1.0
+MARK="# WAYTOUCH"
+# Wayland screen-lockers whose PAM service we manage, if present.
+LOCKERS=(hyprlock swaylock gtklock waylock)
+PAMDIR=/etc/pam.d
+PT_ENROLL=/usr/bin/plumtouch-enroll
+PT_SETUP=/usr/bin/plumtouch-setup
+
+c_red=$'\e[31m'; c_grn=$'\e[32m'; c_yel=$'\e[33m'; c_dim=$'\e[2m'; c_off=$'\e[0m'
+say()  { printf '%s\n' "$*"; }
+ok()   { printf '%s✓%s %s\n' "$c_grn" "$c_off" "$*"; }
+warn() { printf '%s!%s %s\n' "$c_yel" "$c_off" "$*"; }
+err()  { printf '%s✗%s %s\n' "$c_red" "$c_off" "$*" >&2; }
+need_root() { [ "$(id -u)" -eq 0 ] || { err "run this as root (sudo waytouch $1)"; exit 1; }; }
+
+usage() {
+  cat <<EOF
+WayTouch $VERSION — Touch ID at the Wayland lock screen (the display layer)
+
+  waytouch lock enable       wire installed Wayland lockers for fingerprint unlock
+  waytouch lock disable      remove WayTouch's PAM lines (revert)
+  waytouch lock status       show which lockers are wired
+  waytouch doctor            check sensor, driver, fprintd and lockers
+  waytouch enroll [finger]   enrol a fingerprint — handed over to PlumTouch
+
+Fingerprints are created and stored by PlumTouch; WayTouch only connects them to
+your lock screen. Your password stays a working fallback everywhere.
+EOF
+}
+
+# Lockers that are installed OR already have a PAM service file.
+present_lockers() {
+  local l found=1
+  for l in "${LOCKERS[@]}"; do
+    if command -v "$l" >/dev/null 2>&1 || [ -f "$PAMDIR/$l" ]; then
+      printf '%s\n' "$l"; found=0
+    fi
+  done
+  return $found
+}
+
+pam_line() { printf 'auth    sufficient    pam_fprintd.so    %s\n' "$MARK"; }
+
+lock_enable() {
+  need_root "lock enable"
+  ls /usr/lib/security/pam_fprintd.so /usr/lib/*/security/pam_fprintd.so \
+    >/dev/null 2>&1 || warn "pam_fprintd.so not found — install fprintd (a PlumTouch dependency)"
+  local svc f wired=1
+  while IFS= read -r svc; do
+    f="$PAMDIR/$svc"
+    if [ ! -f "$f" ]; then warn "$svc: no $f yet (locker may create it on first run); skipped"; continue; fi
+    if grep -qF "$MARK" "$f"; then ok "$svc: already wired"; wired=0; continue; fi
+    cp -a "$f" "$f.waytouch.bak"
+    # Fingerprint as the first auth rule; the existing stack (password) stays as
+    # the fallback when the sensor is absent, times out, or does not match.
+    { pam_line; cat "$f"; } > "$f.new" && mv "$f.new" "$f"
+    ok "$svc: wired for fingerprint unlock (backup at $f.waytouch.bak)"; wired=0
+  done < <(present_lockers)
+  [ "$wired" -eq 0 ] || { warn "no Wayland locker found to wire (install e.g. hyprlock)"; return 1; }
+  say ""; say "Lock your screen and touch the sensor. Your password still works."
+}
+
+lock_disable() {
+  need_root "lock disable"
+  local svc f done=1
+  for svc in "${LOCKERS[@]}"; do
+    f="$PAMDIR/$svc"; [ -f "$f" ] || continue
+    if grep -qF "$MARK" "$f"; then
+      sed -i "\|$MARK\$|d" "$f"
+      ok "$svc: WayTouch lines removed"; done=0
+    fi
+  done
+  [ "$done" -eq 0 ] || warn "nothing to revert"
+}
+
+lock_status() {
+  local svc f
+  for svc in "${LOCKERS[@]}"; do
+    f="$PAMDIR/$svc"
+    if [ ! -f "$f" ]; then command -v "$svc" >/dev/null 2>&1 && warn "$svc: installed, no PAM file yet"; continue; fi
+    if grep -qF "$MARK" "$f"; then ok "$svc: fingerprint unlock ENABLED"; else say "  $svc: present, not wired"; fi
+  done
+}
+
+do_enroll() {
+  # WayTouch does not create fingerprints; PlumTouch does. Hand over.
+  if [ -x "$PT_ENROLL" ]; then
+    say "Enrolment is done by PlumTouch; handing over to plumtouch-enroll…"
+    exec sudo "$PT_ENROLL" "${1:-right-index-finger}"
+  elif [ -x "$PT_SETUP" ]; then
+    say "Handing over to PlumTouch's first-time setup (plumtouch-setup)…"
+    exec sudo "$PT_SETUP"
+  fi
+  err "PlumTouch is not installed. Install it first: https://github.com/B4nJuice/PlumTouch"
+  exit 1
+}
+
+do_doctor() {
+  say "WayTouch doctor"
+  lsmod 2>/dev/null | grep -q '^apple_sep' && ok "apple_sep module loaded" \
+    || warn "apple_sep not loaded — set up PlumTouch first (plumtouch-setup)"
+  command -v fprintd-enroll >/dev/null 2>&1 && ok "fprintd present" || warn "fprintd not installed"
+  [ -x "$PT_ENROLL" ] || [ -x "$PT_SETUP" ] && ok "PlumTouch enroller present" \
+    || warn "PlumTouch not installed (needed to enrol)"
+  if fprintd-list "$(id -un)" >/dev/null 2>&1; then ok "you have enrolled fingerprints"; \
+    else warn "no enrolled fingerprints yet — run 'waytouch enroll'"; fi
+  local any=1
+  for l in "${LOCKERS[@]}"; do command -v "$l" >/dev/null 2>&1 && { say "  locker: $l"; any=0; }; done
+  [ "$any" -eq 0 ] || warn "no supported Wayland locker installed"
+  say ""; lock_status
+}
+
+main() {
+  local cmd="${1:-}"; shift || true
+  case "$cmd" in
+    lock)
+      case "${1:-}" in
+        enable) lock_enable ;;
+        disable) lock_disable ;;
+        status|"") lock_status ;;
+        *) err "unknown: lock $1"; usage; exit 2 ;;
+      esac ;;
+    enroll) do_enroll "${1:-}" ;;
+    doctor) do_doctor ;;
+    -h|--help|help|"") usage ;;
+    -V|--version) echo "waytouch $VERSION" ;;
+    *) err "unknown command: $cmd"; usage; exit 2 ;;
+  esac
+}
+main "$@"
