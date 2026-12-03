@@ -1,0 +1,879 @@
+#!/usr/bin/env python3
+"""
+WayTouch Manager — a small GTK4 / libadwaita window to manage Touch ID
+fingerprints on the Apple M1 under Linux.
+
+  * lists the fingerprints enrolled for you (read from fprintd over D-Bus);
+  * tests a finger (a normal fprintd verify, exactly what sudo or the lock
+    screen does);
+  * adds or removes a finger — handed to PlumTouch's monitored enroller
+    (`plumtouch-enroll`, run through pkexec), which images the macOS-shared
+    gigalocker read-only before and after and reports OK / REVIEW / STOP;
+  * turns lock-screen unlock on or off (`waytouch lock enable|disable`).
+
+WayTouch never writes to the Secure Enclave or the disk itself: every write
+goes through PlumTouch, the layer that owns fingerprints.
+
+  waytouch-manager           open the window
+  waytouch-manager --list    print enrolled fingers and exit (no window)
+
+Appearance follows your system by default: light/dark and the accent colour
+come from your desktop settings (xdg-desktop-portal / gsettings), and a GTK
+theme you picked (GTK_THEME, ~/.config/gtk-4.0/settings.ini or gsettings
+gtk-theme) is applied when it ships a gtk-4.0 stylesheet. Override it from the
+window's Appearance section, from ~/.config/waytouch/manager.ini:
+
+  [appearance]
+  color-scheme = system      # system | light | dark
+  accent       = system      # system | blue | teal | green | yellow | orange
+                             #   | red | pink | purple | slate | #rrggbb
+  gtk-theme    = system      # system (your GTK theme if any) | adwaita | <name>
+  css          =             # optional path to an extra stylesheet
+
+or for one run:  --color-scheme dark --accent "#e5a50a" --gtk-theme adwaita --css FILE
+"""
+import os
+import pwd
+import re
+import configparser
+import shutil
+import subprocess
+import sys
+
+VERSION = "0.2.0"
+APP_ID = "io.github.b4njuice.WayTouch"
+
+FINGERS = [
+    ("right-index-finger", "Right index"),
+    ("left-index-finger", "Left index"),
+    ("right-thumb", "Right thumb"),
+    ("left-thumb", "Left thumb"),
+    ("right-middle-finger", "Right middle"),
+    ("left-middle-finger", "Left middle"),
+    ("right-ring-finger", "Right ring"),
+    ("left-ring-finger", "Left ring"),
+    ("right-little-finger", "Right little"),
+    ("left-little-finger", "Left little"),
+]
+FINGER_LABEL = dict(FINGERS)
+
+PT_ENROLL = "/usr/bin/plumtouch-enroll"
+PT_SETUP = "/usr/bin/plumtouch-setup"
+WAYTOUCH = shutil.which("waytouch") or "/usr/bin/waytouch"
+LOCKERS = ("hyprlock", "swaylock", "gtklock", "waylock")
+MARK = "# WAYTOUCH"
+
+ACCENTS = {  # libadwaita 1.6 accent palette
+    "blue": "#3584e4", "teal": "#2190a4", "green": "#3a944a", "yellow": "#c88800",
+    "orange": "#ed5b00", "red": "#e62d42", "pink": "#d56199", "purple": "#9141ac",
+    "slate": "#6f8396",
+}
+CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                      "waytouch", "manager.ini")
+APPEARANCE_DEFAULTS = {"color-scheme": "system", "accent": "system",
+                       "gtk-theme": "system", "css": ""}
+
+FP_BUS = "net.reactivated.Fprint"
+FP_MANAGER = "/net/reactivated/Fprint/Manager"
+
+
+def user_name():
+    return pwd.getpwuid(os.getuid()).pw_name
+
+
+# --------------------------------------------------------------- system state
+def driver_loaded():
+    try:
+        with open("/proc/modules") as f:
+            return any(line.startswith("apple_sep ") for line in f)
+    except OSError:
+        return False
+
+
+def lock_wired():
+    """(wired lockers, present lockers) from /etc/pam.d (world-readable)."""
+    wired, present = [], []
+    for name in LOCKERS:
+        path = os.path.join("/etc/pam.d", name)
+        if os.path.isfile(path) or shutil.which(name):
+            present.append(name)
+        try:
+            with open(path) as f:
+                if MARK in f.read():
+                    wired.append(name)
+        except OSError:
+            pass
+    return wired, present
+
+
+def sudo_wired():
+    for path in ("/etc/pam.d/sudo", "/etc/pam.d/system-auth"):
+        try:
+            with open(path) as f:
+                if re.search(r"^\s*-?auth\s+\S+\s+pam_fprintd\.so", f.read(), re.M):
+                    return True
+        except OSError:
+            pass
+    return False
+
+
+def polkit_agent_running():
+    """Best effort: is a graphical polkit agent running in this session?"""
+    try:
+        out = subprocess.run(["ps", "-eo", "comm="], capture_output=True,
+                             text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return True  # cannot tell; let pkexec decide
+    return any(re.search(r"polkit|policykit", c, re.I) and c.strip() != "polkitd"
+               for c in out.splitlines())
+
+
+# ------------------------------------------------------------ fprintd (D-Bus)
+class Fprint:
+    """Thin synchronous wrapper over fprintd's system-bus API."""
+
+    def __init__(self):
+        from gi.repository import Gio
+        self.Gio = Gio
+        self.bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+
+    def _call(self, path, iface, method, args=None, reply=None, timeout=10000):
+        from gi.repository import GLib
+        res = self.bus.call_sync(FP_BUS, path, iface, method, args,
+                                 GLib.VariantType(reply) if reply else None,
+                                 self.Gio.DBusCallFlags.NONE, timeout, None)
+        return res.unpack() if res is not None else None
+
+    def device(self):
+        (path,) = self._call(FP_MANAGER, FP_BUS + ".Manager", "GetDefaultDevice",
+                             reply="(o)")
+        return path
+
+    def device_name(self, path):
+        from gi.repository import GLib
+        v = self._call(path, "org.freedesktop.DBus.Properties", "Get",
+                       GLib.Variant("(ss)", (FP_BUS + ".Device", "name")), "(v)")
+        return v[0]
+
+    def enrolled(self, user=None):
+        from gi.repository import GLib
+        try:
+            (fingers,) = self._call(self.device(), FP_BUS + ".Device",
+                                    "ListEnrolledFingers",
+                                    GLib.Variant("(s)", (user or user_name(),)), "(as)")
+            return list(fingers)
+        except GLib.Error as e:
+            if "NoEnrolledPrints" in str(e):
+                return []
+            raise
+
+
+# ----------------------------------------------------------------- --list mode
+def cli_list():
+    import gi  # noqa: F401
+    try:
+        fp = Fprint()
+        dev = fp.device()
+        print(f"Sensor: {fp.device_name(dev)}")
+        fingers = fp.enrolled()
+    except Exception as e:  # noqa: BLE001 - report any D-Bus failure plainly
+        print(f"fprintd is not reachable: {e}", file=sys.stderr)
+        return 1
+    if not fingers:
+        print(f"No fingerprints enrolled for {user_name()}.")
+    for f in fingers:
+        print(f"  - {FINGER_LABEL.get(f, f)} ({f})")
+    wired, _ = lock_wired()
+    print(f"Lock screen: {'on (' + ', '.join(wired) + ')' if wired else 'off'}")
+    print(f"sudo/login:  {'on' if sudo_wired() else 'off'}")
+    return 0
+
+
+# ----------------------------------------------------------------- appearance
+def load_appearance(overrides=None):
+    cfg = dict(APPEARANCE_DEFAULTS)
+    cp = configparser.ConfigParser()
+    try:
+        cp.read(CONFIG)
+        if cp.has_section("appearance"):
+            for k in cfg:
+                cfg[k] = cp.get("appearance", k, fallback=cfg[k]).strip()
+    except configparser.Error as e:
+        print(f"waytouch-manager: ignoring {CONFIG}: {e}", file=sys.stderr)
+    for k, v in (overrides or {}).items():
+        if v is not None:
+            cfg[k] = v
+    return cfg
+
+
+def save_appearance(cfg):
+    cp = configparser.ConfigParser()
+    cp.read(CONFIG)
+    if not cp.has_section("appearance"):
+        cp.add_section("appearance")
+    for k, v in cfg.items():
+        cp.set("appearance", k, v)
+    os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
+    with open(CONFIG, "w") as f:
+        cp.write(f)
+
+
+def system_gtk_theme():
+    """(name, prefers_dark) of the user's GTK theme, or (None, None)."""
+    name, dark = None, None
+    env = os.environ.get("GTK_THEME", "")
+    if env:
+        name, _, variant = env.partition(":")
+        dark = variant == "dark" or None
+        return name, dark
+    for d in (os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "/etc/xdg"):
+        cp = configparser.ConfigParser()
+        try:
+            cp.read(os.path.join(d, "gtk-4.0", "settings.ini"))
+        except configparser.Error:
+            continue
+        if cp.has_section("Settings"):
+            name = cp.get("Settings", "gtk-theme-name", fallback=None)
+            pd = cp.get("Settings", "gtk-application-prefer-dark-theme", fallback=None)
+            if pd is not None:
+                dark = pd.strip().lower() in ("1", "true", "yes")
+            if name:
+                return name, dark
+    if shutil.which("gsettings"):
+        try:
+            out = subprocess.run(["gsettings", "get", "org.gnome.desktop.interface", "gtk-theme"],
+                                 capture_output=True, text=True, timeout=3).stdout.strip()
+            name = out.strip("'") or None
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return name, dark
+
+
+def theme_css(name, dark):
+    """Path of <theme>/gtk-4.0/gtk(-dark).css, searched like GTK does."""
+    if not name or name.lower() in ("adwaita", "default", "adwaita-dark"):
+        return None
+    dirs = [os.path.expanduser("~/.local/share/themes"), os.path.expanduser("~/.themes")]
+    dirs += [os.path.join(d, "themes") for d in
+             (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")]
+    for d in dirs:
+        base = os.path.join(d, name, "gtk-4.0")
+        for f in (("gtk-dark.css", "gtk.css") if dark else ("gtk.css",)):
+            if os.path.isfile(os.path.join(base, f)):
+                return os.path.join(base, f)
+    return None
+
+
+# ------------------------------------------------------------------------ GUI
+def run_gui(overrides=None):
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Adw", "1")
+    from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+
+    class Theme:
+        """Applies the appearance settings; re-applied live from the window."""
+
+        def __init__(self):
+            self.cfg = load_appearance(overrides)
+            self.providers = []
+
+        def apply(self):
+            sm = Adw.StyleManager.get_default()
+            display = Gdk.Display.get_default()
+            for p in self.providers:
+                Gtk.StyleContext.remove_provider_for_display(display, p)
+            self.providers = []
+
+            gtk_name, gtk_dark = system_gtk_theme()
+            scheme = self.cfg["color-scheme"]
+            if scheme == "dark":
+                sm.set_color_scheme(Adw.ColorScheme.FORCE_DARK)
+            elif scheme == "light":
+                sm.set_color_scheme(Adw.ColorScheme.FORCE_LIGHT)
+            elif gtk_dark:
+                # No portal preference to follow but the GTK settings ask for dark.
+                sm.set_color_scheme(Adw.ColorScheme.PREFER_DARK)
+            else:
+                sm.set_color_scheme(Adw.ColorScheme.DEFAULT)  # follow the desktop
+
+            css = []
+            want = self.cfg["gtk-theme"]
+            name = gtk_name if want == "system" else (None if want == "adwaita" else want)
+            path = theme_css(name, sm.get_dark())
+            if path:
+                css.append(("file", path))
+            accent = self.cfg["accent"]
+            colour = ACCENTS.get(accent, accent if accent.startswith("#") else None)
+            if colour:
+                css.append(("data", (
+                    f":root {{ --accent-bg-color: {colour}; --accent-color: {colour}; }}\n"
+                    f"@define-color accent_bg_color {colour};\n"
+                    f"@define-color accent_color {colour};\n")))
+            if self.cfg["css"]:
+                extra = os.path.expanduser(self.cfg["css"])
+                if os.path.isfile(extra):
+                    css.append(("file", extra))
+            for kind, val in css:
+                p = Gtk.CssProvider()
+                if kind == "file":
+                    p.load_from_path(val)
+                else:
+                    p.load_from_string(val)
+                Gtk.StyleContext.add_provider_for_display(
+                    display, p, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+                self.providers.append(p)
+            self.theme_file = path
+
+    theme = Theme()
+
+    class Manager(Adw.ApplicationWindow):
+        def __init__(self, app):
+            super().__init__(application=app, title="Touch ID")
+            self.set_default_size(560, 680)
+            self.fp = None
+            self.verify_sub = None
+            self.busy = False
+
+            self.toasts = Adw.ToastOverlay()
+            view = Adw.ToolbarView()
+            header = Adw.HeaderBar()
+            refresh = Gtk.Button(icon_name="view-refresh-symbolic",
+                                 tooltip_text="Refresh")
+            refresh.connect("clicked", lambda *_: self.refresh())
+            header.pack_start(refresh)
+            about = Gtk.Button(icon_name="help-about-symbolic", tooltip_text="About")
+            about.connect("clicked", self.on_about)
+            header.pack_end(about)
+            view.add_top_bar(header)
+
+            self.page = Adw.PreferencesPage()
+            view.set_content(self.page)
+            self.toasts.set_child(view)
+            self.set_content(self.toasts)
+
+            # Status
+            self.g_status = Adw.PreferencesGroup(
+                title="Status",
+                description="Touch ID on this Mac. Your password always keeps working.")
+            self.r_sensor = Adw.ActionRow(title="Sensor")
+            self.r_sudo = Adw.ActionRow(title="sudo, login and polkit")
+            self.r_lock = Adw.SwitchRow(
+                title="Unlock the lock screen with Touch ID",
+                subtitle="hyprlock, swaylock, gtklock or waylock")
+            self.r_lock_handler = self.r_lock.connect("notify::active", self.on_lock_toggled)
+            for r in (self.r_sensor, self.r_sudo, self.r_lock):
+                self.g_status.add(r)
+            self.page.add(self.g_status)
+
+            # Fingerprints
+            self.g_fingers = Adw.PreferencesGroup(
+                title="Fingerprints",
+                description="Stored inside the Secure Enclave, never on disk.")
+            add = Gtk.Button(icon_name="list-add-symbolic", valign=Gtk.Align.CENTER,
+                             tooltip_text="Add a fingerprint")
+            add.add_css_class("flat")
+            add.connect("clicked", self.on_add)
+            self.add_button = add
+            self.g_fingers.set_header_suffix(add)
+            self.page.add(self.g_fingers)
+            self.finger_rows = []
+
+            # Safety note
+            g_note = Adw.PreferencesGroup()
+            note = Gtk.Label(wrap=True, xalign=0)
+            note.add_css_class("dim-label")
+            note.add_css_class("caption")
+            note.set_markup(
+                "Adding or removing a finger is done by <b>PlumTouch</b>: it images the "
+                "storage shared with macOS read-only before and after, and tells you if "
+                "anything unexpected changed. WayTouch itself never writes to the "
+                "Secure Enclave or the disk.")
+            g_note.add(note)
+            self.page.add(g_note)
+            self.page.add(self._appearance_group())
+
+            self.refresh()
+
+        # -------------------------------------------------------- appearance
+        def _appearance_group(self):
+            g = Adw.PreferencesGroup(
+                title="Appearance",
+                description=f"Follows your system theme by default. Saved in {CONFIG}")
+            schemes = [("system", "System"), ("light", "Light"), ("dark", "Dark")]
+            accents = [("system", "System")] + [(k, k.capitalize()) for k in ACCENTS]
+            cur = theme.cfg["accent"]
+            if cur not in dict(accents):
+                accents.append((cur, cur))
+            gtk_name, _ = system_gtk_theme()
+            themes = [("system", f"System ({gtk_name or 'Adwaita'})"), ("adwaita", "Adwaita")]
+            cur = theme.cfg["gtk-theme"]
+            if cur not in dict(themes):
+                themes.append((cur, cur))
+
+            def combo(title, key, options, subtitle=None):
+                row = Adw.ComboRow(title=title,
+                                   model=Gtk.StringList.new([lbl for _, lbl in options]))
+                if subtitle:
+                    row.set_subtitle(subtitle)
+                keys = [k for k, _ in options]
+                if theme.cfg[key] in keys:
+                    row.set_selected(keys.index(theme.cfg[key]))
+
+                def changed(r, _p):
+                    theme.cfg[key] = keys[r.get_selected()]
+                    theme.apply()
+                    try:
+                        save_appearance(theme.cfg)
+                    except OSError as e:
+                        self.toast(f"Not saved: {e}")
+                row.connect("notify::selected", changed)
+                g.add(row)
+
+            combo("Style", "color-scheme", schemes)
+            combo("Accent colour", "accent", accents)
+            combo("GTK theme", "gtk-theme", themes,
+                  "Uses the theme's gtk-4.0 stylesheet when it has one")
+            return g
+
+        # ---------------------------------------------------------- refresh
+        def refresh(self):
+            for r in self.finger_rows:
+                self.g_fingers.remove(r)
+            self.finger_rows = []
+
+            loaded = driver_loaded()
+            sensor = None
+            fingers = []
+            error = None
+            try:
+                if self.fp is None:
+                    self.fp = Fprint()
+                sensor = self.fp.device_name(self.fp.device())
+                fingers = self.fp.enrolled()
+            except Exception as e:  # noqa: BLE001
+                error = str(e)
+
+            if sensor:
+                self.r_sensor.set_subtitle(sensor)
+                self._status_icon(self.r_sensor, True)
+            elif not loaded:
+                self.r_sensor.set_subtitle("Touch ID driver not loaded — run the first setup")
+                self._status_icon(self.r_sensor, False)
+            else:
+                self.r_sensor.set_subtitle(f"fprintd not reachable: {error}")
+                self._status_icon(self.r_sensor, False)
+
+            on = sudo_wired()
+            self.r_sudo.set_subtitle("Touch ID, or your password" if on
+                                     else "Password only (enable with: sudo plumtouch-pam --enable)")
+            self._status_icon(self.r_sudo, on)
+
+            wired, present = lock_wired()
+            self.r_lock.handler_block(self.r_lock_handler)
+            self.r_lock.set_active(bool(wired))
+            self.r_lock.handler_unblock(self.r_lock_handler)
+            self.r_lock.set_sensitive(bool(present))
+            if not present:
+                self.r_lock.set_subtitle("No supported Wayland lock screen installed")
+            elif wired:
+                self.r_lock.set_subtitle("On for " + ", ".join(wired))
+            else:
+                self.r_lock.set_subtitle("Off — " + ", ".join(present) + " uses the password only")
+
+            if not loaded and not fingers:
+                row = Adw.ActionRow(
+                    title="Touch ID is not set up yet",
+                    subtitle="The first setup loads the driver and enrols one finger.")
+                b = Gtk.Button(label="Set up…", valign=Gtk.Align.CENTER)
+                b.add_css_class("suggested-action")
+                b.connect("clicked", self.on_setup)
+                row.add_suffix(b)
+                self._add_finger_row(row)
+                self.add_button.set_sensitive(False)
+                return
+            self.add_button.set_sensitive(len(fingers) < len(FINGERS))
+            if not fingers:
+                row = Adw.ActionRow(title="No fingerprints yet",
+                                    subtitle="Use + to add one.")
+                self._add_finger_row(row)
+            for f in fingers:
+                row = Adw.ActionRow(title=FINGER_LABEL.get(f, f), subtitle=f)
+                row.add_prefix(Gtk.Image(icon_name="auth-fingerprint-symbolic"))
+                t = Gtk.Button(label="Test", valign=Gtk.Align.CENTER)
+                t.connect("clicked", self.on_test, f)
+                d = Gtk.Button(icon_name="user-trash-symbolic", valign=Gtk.Align.CENTER,
+                               tooltip_text="Remove this fingerprint")
+                d.add_css_class("flat")
+                d.connect("clicked", self.on_remove, f, len(fingers))
+                row.add_suffix(t)
+                row.add_suffix(d)
+                self._add_finger_row(row)
+
+        def _add_finger_row(self, row):
+            self.g_fingers.add(row)
+            self.finger_rows.append(row)
+
+        def _status_icon(self, row, ok):
+            old = getattr(row, "_wt_icon", None)
+            if old is not None:
+                row.remove(old)
+            icon = Gtk.Image(icon_name="object-select-symbolic" if ok else "dialog-warning-symbolic")
+            icon.add_css_class("success" if ok else "warning")
+            row.add_suffix(icon)
+            row._wt_icon = icon
+
+        def toast(self, text):
+            self.toasts.add_toast(Adw.Toast(title=text, timeout=4))
+
+        # -------------------------------------------------------------- test
+        def on_test(self, button, finger):
+            if self.busy:
+                return
+            dlg = Adw.AlertDialog(heading="Touch the sensor",
+                                  body=f"Place your {FINGER_LABEL.get(finger, finger).lower()} "
+                                       "on the Touch ID key.")
+            dlg.add_response("cancel", "Cancel")
+            spinner = Adw.Spinner(height_request=48)
+            dlg.set_extra_child(spinner)
+            state = {"dev": None, "done": False}
+
+            def finish(msg):
+                if state["done"]:
+                    return
+                state["done"] = True
+                if self.verify_sub is not None:
+                    self.fp.bus.signal_unsubscribe(self.verify_sub)
+                    self.verify_sub = None
+                for m in ("VerifyStop", "Release"):
+                    try:
+                        self.fp._call(state["dev"], FP_BUS + ".Device", m)
+                    except Exception:  # noqa: BLE001 - best-effort cleanup
+                        pass
+                self.busy = False
+                if msg:
+                    dlg.close()
+                    self.toast(msg)
+
+            def on_signal(_c, _s, _p, _i, _sig, params):
+                result, done = params.unpack()
+                if result == "verify-match":
+                    finish("✓ Match — this finger unlocks Touch ID")
+                elif result == "verify-no-match":
+                    finish("✗ No match — try again or re-enrol this finger")
+                elif done:
+                    finish(f"Sensor said: {result}")
+                else:
+                    dlg.set_body(f"Sensor: {result.replace('verify-', '').replace('-', ' ')} — "
+                                 "touch it again")
+
+            try:
+                dev = self.fp.device()
+                state["dev"] = dev
+                self.fp._call(dev, FP_BUS + ".Device", "Claim", GLib.Variant("(s)", ("",)))
+                self.verify_sub = self.fp.bus.signal_subscribe(
+                    FP_BUS, FP_BUS + ".Device", "VerifyStatus", dev, None,
+                    Gio.DBusSignalFlags.NONE, on_signal)
+                self.fp._call(dev, FP_BUS + ".Device", "VerifyStart",
+                              GLib.Variant("(s)", (finger,)))
+            except Exception as e:  # noqa: BLE001
+                finish(None)
+                self.toast(f"Cannot test: {e}")
+                return
+            self.busy = True
+            dlg.connect("response", lambda *_: finish(None))
+            dlg.present(self)
+
+        # ------------------------------------------------- add / remove / setup
+        def on_add(self, *_):
+            try:
+                have = set(self.fp.enrolled()) if self.fp else set()
+            except Exception:  # noqa: BLE001
+                have = set()
+            free = [(k, v) for k, v in FINGERS if k not in have]
+            if not free:
+                return
+            dlg = Adw.AlertDialog(heading="Add a fingerprint")
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+            lst = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+            lst.add_css_class("boxed-list")
+            combo = Adw.ComboRow(title="Finger",
+                                 model=Gtk.StringList.new([v for _, v in free]))
+            lst.append(combo)
+            box.append(lst)
+            box.append(self._consent_label("Adding"))
+            check = Gtk.CheckButton(label="I understand — plugged in to power")
+            box.append(check)
+            dlg.set_extra_child(box)
+            dlg.add_response("cancel", "Cancel")
+            dlg.add_response("go", "Add")
+            dlg.set_response_appearance("go", Adw.ResponseAppearance.SUGGESTED)
+            dlg.set_response_enabled("go", False)
+            check.connect("toggled", lambda c: dlg.set_response_enabled("go", c.get_active()))
+
+            def on_resp(_d, resp):
+                if resp == "go":
+                    finger = free[combo.get_selected()][0]
+                    self.run_privileged(
+                        [PT_ENROLL, "--consent", finger],
+                        f"Adding {FINGER_LABEL[finger].lower()}",
+                        "Touch the sensor several times when asked, lifting your "
+                        "finger in between, and move it slightly each time.")
+            dlg.connect("response", on_resp)
+            dlg.present(self)
+
+        def on_remove(self, _b, finger, count):
+            body = f"Remove {FINGER_LABEL.get(finger, finger).lower()} from Touch ID?"
+            if count == 1:
+                body += ("\n\nIt is your last fingerprint: Touch ID will stop working "
+                         "until you add one. Your password keeps working.")
+            dlg = Adw.AlertDialog(heading="Remove fingerprint", body=body)
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+            box.append(self._consent_label("Removing"))
+            check = Gtk.CheckButton(label="I understand")
+            box.append(check)
+            dlg.set_extra_child(box)
+            dlg.add_response("cancel", "Cancel")
+            dlg.add_response("go", "Remove")
+            dlg.set_response_appearance("go", Adw.ResponseAppearance.DESTRUCTIVE)
+            dlg.set_response_enabled("go", False)
+            check.connect("toggled", lambda c: dlg.set_response_enabled("go", c.get_active()))
+            dlg.connect("response", lambda _d, r: r == "go" and self.run_privileged(
+                [PT_ENROLL, "--consent", "--remove", finger],
+                f"Removing {FINGER_LABEL.get(finger, finger).lower()}",
+                "No need to touch the sensor."))
+            dlg.present(self)
+
+        def on_setup(self, *_):
+            dlg = Adw.AlertDialog(
+                heading="Set up Touch ID",
+                body="This runs PlumTouch's first-time setup in a terminal: it loads "
+                     "the Touch ID driver and enrols your first finger, with the "
+                     "read-only before/after check of the storage shared with macOS.")
+            dlg.add_response("cancel", "Cancel")
+            dlg.add_response("go", "Open setup")
+            dlg.set_response_appearance("go", Adw.ResponseAppearance.SUGGESTED)
+
+            def on_resp(_d, r):
+                if r != "go":
+                    return
+                term = next((t for t in ("ghostty", "kitty", "foot", "alacritty",
+                                         "wezterm", "gnome-terminal", "konsole")
+                             if shutil.which(t)), None)
+                if not term:
+                    self.toast("No terminal found: run  sudo plumtouch-setup")
+                    return
+                cmd = ["sudo", PT_SETUP]
+                args = [term, "--", *cmd] if term == "gnome-terminal" else [term, "-e", *cmd]
+                subprocess.Popen(args, start_new_session=True)
+            dlg.connect("response", on_resp)
+            dlg.present(self)
+
+        def _consent_label(self, verb):
+            lbl = Gtk.Label(wrap=True, xalign=0, max_width_chars=44)
+            lbl.add_css_class("caption")
+            lbl.set_markup(
+                f"{verb} a finger makes the Secure Enclave write a record in storage it "
+                "shares with macOS. PlumTouch checks it before and after (read-only) and "
+                "the kernel guard refuses to rewrite macOS's own records. Do it on AC power.")
+            return lbl
+
+        # ------------------------------------------------- privileged runner
+        def run_privileged(self, argv, title, hint):
+            if not os.path.exists(argv[0]):
+                self.toast(f"{argv[0]} is missing — install PlumTouch")
+                return
+            if not polkit_agent_running():
+                self.toast("No polkit agent: run  systemctl --user enable --now hyprpolkitagent")
+                return
+            RunDialog(self, ["pkexec", *argv], title, hint).present(self)
+
+        def on_lock_toggled(self, row, _pspec):
+            if not os.path.exists(WAYTOUCH):
+                self.toast("waytouch is not installed")
+                return
+            action = "enable" if row.get_active() else "disable"
+            try:
+                p = subprocess.run(["pkexec", WAYTOUCH, "lock", action],
+                                   capture_output=True, text=True, timeout=120)
+                if p.returncode != 0:
+                    self.toast("Not changed: " + (p.stderr.strip().splitlines() or ["cancelled"])[-1])
+                else:
+                    self.toast("Lock screen: Touch ID " + ("on" if action == "enable" else "off"))
+            except (OSError, subprocess.SubprocessError) as e:
+                self.toast(f"Not changed: {e}")
+            self.refresh()
+
+        def on_about(self, *_):
+            about = Adw.AboutDialog(
+                application_name="WayTouch", version=VERSION,
+                application_icon="auth-fingerprint-symbolic",
+                developer_name="WayTouch contributors",
+                comments="Touch ID at the Wayland lock screen on the Apple M1, built on PlumTouch.",
+                website="https://github.com/B4nJuice/WayTouch",
+                license_type=Gtk.License.GPL_2_0_ONLY)
+            about.add_link("PlumTouch", "https://github.com/B4nJuice/PlumTouch")
+            about.present(self)
+
+    class RunDialog(Adw.Dialog):
+        """Runs a PlumTouch command, streams its log and shows the verdict."""
+
+        def __init__(self, win, argv, title, hint):
+            super().__init__(title=title, content_width=560, content_height=520)
+            self.win = win
+            self.win.busy = True
+            self.stages = 0
+            self.verdict = None
+            tv = Adw.ToolbarView()
+            hb = Adw.HeaderBar(show_end_title_buttons=False)
+            self.close_btn = Gtk.Button(label="Close", sensitive=False)
+            self.close_btn.connect("clicked", lambda *_: self.close())
+            hb.pack_end(self.close_btn)
+            tv.add_top_bar(hb)
+            self.set_can_close(False)
+
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                          margin_top=12, margin_bottom=12, margin_start=12, margin_end=12)
+            self.banner = Gtk.Label(wrap=True, xalign=0)
+            self.banner.set_markup(f"<b>{GLib.markup_escape_text(hint)}</b>")
+            box.append(self.banner)
+            self.progress = Gtk.ProgressBar(show_text=True, text="Authenticating…")
+            box.append(self.progress)
+            self.buf = Gtk.TextBuffer()
+            view = Gtk.TextView(buffer=self.buf, editable=False, monospace=True,
+                                wrap_mode=Gtk.WrapMode.WORD_CHAR, cursor_visible=False)
+            scroll = Gtk.ScrolledWindow(vexpand=True, child=view)
+            scroll.add_css_class("card")
+            self.view = view
+            box.append(scroll)
+            tv.set_content(box)
+            self.set_child(tv)
+            self.pulse = GLib.timeout_add(150, self._pulse)
+
+            launcher = Gio.SubprocessLauncher.new(
+                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_MERGE)
+            launcher.setenv("PYTHONUNBUFFERED", "1", True)
+            try:
+                self.proc = launcher.spawnv(argv)
+            except GLib.Error as e:
+                self._append(f"cannot start: {e.message}\n")
+                self._done(127)
+                return
+            self.stream = Gio.DataInputStream.new(self.proc.get_stdout_pipe())
+            self._read()
+            self.proc.wait_check_async(None, self._exited)
+
+        def _pulse(self):
+            if self.stages == 0:
+                self.progress.pulse()
+            return True
+
+        def _read(self):
+            self.stream.read_line_async(GLib.PRIORITY_DEFAULT, None, self._on_line)
+
+        def _on_line(self, stream, res):
+            try:
+                line, _ = stream.read_line_finish_utf8(res)
+            except GLib.Error:
+                line = None
+            if line is None:
+                return
+            self._append(line + "\n")
+            self._parse(line)
+            self._read()
+
+        def _parse(self, line):
+            if line.startswith("== Step"):
+                self.progress.set_text(line.strip("= ").strip())
+            if "enroll-stage-passed" in line:
+                self.stages += 1
+                self.progress.set_fraction(min(0.95, self.stages / 12))
+                self.progress.set_text(f"Good — touch again ({self.stages})")
+            elif "enroll-retry" in line or "enroll-swipe-too-short" in line \
+                    or "enroll-finger-not-centered" in line or "enroll-remove-and-retry" in line:
+                self.progress.set_text("Not read — lift and touch again")
+            elif "enroll-completed" in line:
+                self.progress.set_fraction(1.0)
+                self.progress.set_text("Fingerprint captured — checking storage…")
+            for key in ("OK:", "REVIEW:", "STOP:"):
+                if line.startswith(key):
+                    self.verdict = key[:-1]
+
+        def _append(self, text):
+            self.buf.insert(self.buf.get_end_iter(), text)
+            mark = self.buf.create_mark(None, self.buf.get_end_iter(), False)
+            self.view.scroll_mark_onscreen(mark)
+
+        def _exited(self, proc, res):
+            try:
+                proc.wait_check_finish(res)
+            except GLib.Error:
+                pass
+            self._done(proc.get_exit_status())
+
+        def _done(self, rc):
+            if self.pulse:
+                GLib.source_remove(self.pulse)
+                self.pulse = 0
+            self.progress.set_fraction(1.0)
+            if rc in (126, 127) and self.verdict is None:
+                text, css = "Cancelled — nothing was changed.", "dim-label"
+            elif rc != 0:
+                text, css = "Failed — see the log. Your password still works everywhere.", "error"
+            elif self.verdict == "OK":
+                text, css = "Done. Storage check: OK — only Linux's own records changed.", "success"
+            elif self.verdict == "REVIEW":
+                text, css = ("Done, but the storage check asks for a REVIEW — read the "
+                             "log, and if unsure check Touch ID in macOS once."), "warning"
+            elif self.verdict == "STOP":
+                text, css = ("STOP — unexpected change in the storage shared with macOS. "
+                             "Do not rely on Touch ID; boot macOS to check and report it."), "error"
+            else:
+                text, css = "Finished.", "success"
+            self.progress.set_text(text)
+            self.banner.set_label(text)
+            self.banner.add_css_class(css)
+            self.close_btn.set_sensitive(True)
+            self.set_can_close(True)
+            self.win.busy = False
+            self.win.refresh()
+
+    app = Adw.Application(application_id=APP_ID,
+                          flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+    def on_startup(_a):
+        theme.apply()
+        # Re-pick the theme's light/dark stylesheet when the desktop flips mode.
+        Adw.StyleManager.get_default().connect("notify::dark", lambda *_: theme.apply())
+    app.connect("startup", on_startup)
+    app.connect("activate", lambda a: (a.get_active_window() or Manager(a)).present())
+    return app.run([sys.argv[0]])
+
+
+def main():
+    args = sys.argv[1:]
+    if args and args[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    if args and args[0] in ("-V", "--version"):
+        print(f"waytouch-manager {VERSION}")
+        return 0
+    if args and args[0] == "--list":
+        return cli_list()
+    overrides = {}
+    flags = {"--color-scheme": "color-scheme", "--accent": "accent",
+             "--gtk-theme": "gtk-theme", "--css": "css"}
+    it = iter(args)
+    for a in it:
+        key, _, val = a.partition("=")
+        if key not in flags:
+            print(f"waytouch-manager: unknown option {a} (see --help)", file=sys.stderr)
+            return 2
+        overrides[flags[key]] = val or next(it, "")
+    if overrides.get("color-scheme", "system") not in ("system", "light", "dark"):
+        print("waytouch-manager: --color-scheme is system, light or dark", file=sys.stderr)
+        return 2
+    return run_gui(overrides)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

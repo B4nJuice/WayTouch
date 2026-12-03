@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- Lets the WayTouch manager run exactly these two programs as root through
+     pkexec, after an administrator authentication (fingerprint or password). -->
+<policyconfig>
+  <vendor>WayTouch</vendor>
+  <vendor_url>https://github.com/B4nJuice/WayTouch</vendor_url>
+  <action id="org.waytouch.plumtouch-enroll">
+    <description>Add or remove a Touch ID fingerprint</description>
+    <message>Authentication is required to change your Touch ID fingerprints</message>
+    <icon_name>auth-fingerprint-symbolic</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/plumtouch-enroll</annotate>
+  </action>
+  <action id="org.waytouch.lock">
+    <description>Turn Touch ID on or off for the lock screen</description>
+    <message>Authentication is required to change how the lock screen unlocks</message>
+    <icon_name>auth-fingerprint-symbolic</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/waytouch</annotate>
+  </action>
+</policyconfig>
