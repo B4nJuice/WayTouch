@@ -78,8 +78,7 @@ password still works. Check PlumTouch's recovery notes
 
 ## Install with pacman (local repo)
 
-The AUR is public, so for a **private** project use a **local pacman repo**
-instead. One repo can hold PlumTouch *and* WayTouch; pacman then resolves
+To install and upgrade with plain `pacman`, use a **local pacman repo**. One repo can hold PlumTouch *and* WayTouch; pacman then resolves
 dependencies (`waytouch` → `plumtouch` → `fprintd`) and handles upgrades.
 
 ```sh
