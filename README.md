@@ -49,11 +49,13 @@ bash plumtouch-install.sh
 [latest release](https://github.com/B4nJuice/WayTouch/releases/latest) and run:
 
 ```sh
-bash waytouch-install.sh            # install + lock screen + polkit agent + quick fallback
-bash waytouch-install.sh --no-lock  # install only
-bash waytouch-install.sh --dry-run  # show the plan, change nothing
-bash waytouch-install.sh --uninstall
+bash waytouch-install.sh
 ```
+
+That installs WayTouch, a polkit agent if needed, lock-screen unlock and the
+quick password fallback. Options, to add to that same command if you want them:
+`--no-lock` (install only, leave the lock screen alone), `--dry-run` (show the
+plan, change nothing), `--uninstall` (revert).
 
 The installer: installs the package (CLI, the Touch ID window, a menu entry, a
 polkit rule); on Hyprland, installs and starts **hyprpolkitagent** if no polkit
