@@ -45,8 +45,14 @@ change, including an offscreen render of the window in each appearance mode.
 bash plumtouch-install.sh
 ```
 
-**PlumTouch already installed:** download `waytouch-install.sh` from the
-[latest release](https://github.com/B4nJuice/WayTouch/releases/latest) and run:
+**PlumTouch already installed:** download the installer from the
+[latest release](https://github.com/B4nJuice/WayTouch/releases/latest):
+
+```sh
+curl -fLO https://github.com/B4nJuice/WayTouch/releases/latest/download/waytouch-install.sh
+```
+
+then run it:
 
 ```sh
 bash waytouch-install.sh
@@ -141,6 +147,14 @@ PyGObject for the window (pulled in by the package).
 - **[PlumTouch](https://github.com/B4nJuice/PlumTouch)** — the kernel driver,
   Secure Enclave safety guard, monitored enrolment and `sudo`/login integration
   this project builds on.
+
+## Name and forks
+
+The code is GPL-2.0: you are free to study, modify, fork and redistribute it
+under the same licence. The **WayTouch** and **PlumTouch** names, however, refer
+to these projects: forks and modified versions must use a different name and must
+not present themselves as the official project. Contributions are welcome here
+through pull requests.
 
 ## License
 
