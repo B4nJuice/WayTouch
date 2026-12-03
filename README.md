@@ -1,90 +1,145 @@
-# WayTouch — Touch ID at the Wayland lock screen for the Apple M1 (J313)
+# WayTouch — Touch ID for the Wayland lock screen on the Apple M1
 
-> ⚠️ **Status: prepared, not yet hardware-tested.** The scripts are linted and
-> packaged in CI, but fingerprint unlock has not been run on hardware by the
-> author. Read the safety notes below and in
-> **[PlumTouch's runbook](https://github.com/B4nJuice/PlumTouch/blob/main/docs/DECISION-AND-RUNBOOK.md)**
-> before enrolling anything.
+**Unlock hyprlock, swaylock, gtklock or waylock with the built-in Touch ID
+sensor of the M1 MacBook Air under Asahi Linux, and manage your fingerprints in
+a small GTK4 / libadwaita window.** Your password always keeps working.
 
-WayTouch is the **display layer**: it lets the built-in fingerprint sensor unlock
-your **Wayland lock screen** (hyprlock, swaylock, gtklock, waylock) on an Apple
-Silicon M1 MacBook Air running Linux. It is a thin, reversible userspace layer on
-top of **[PlumTouch](https://github.com/B4nJuice/PlumTouch)**, which provides the
-Secure Enclave kernel driver, the `fprintd` stack, **and the enrolment** (it
-creates and stores the fingerprints). WayTouch only connects them to your lock
-screen.
+[![tests](https://github.com/B4nJuice/WayTouch/actions/workflows/test.yml/badge.svg)](https://github.com/B4nJuice/WayTouch/actions/workflows/test.yml)
+[![license: GPL-2.0](https://img.shields.io/badge/license-GPL--2.0-blue.svg)](LICENSE)
+![Wayland](https://img.shields.io/badge/Wayland-hyprlock%20%7C%20swaylock%20%7C%20gtklock%20%7C%20waylock-informational)
 
-## What it does
+<p align="center">
+  <img src="docs/img/manager-light.png" width="420" alt="The Touch ID window, light">
+  <img src="docs/img/manager-dark.png" width="420" alt="The Touch ID window, dark with an orange accent">
+</p>
 
-- **`waytouch lock enable|disable|status`** — wires the installed Wayland
-  locker's PAM service (`/etc/pam.d/<locker>`) so a fingerprint unlocks it, with
-  your **password kept as a fallback**. Every change is backed up and reversible.
-- **`waytouch enroll [finger]`** — a convenience that **hands over to PlumTouch**
-  (`plumtouch-enroll`, or `plumtouch-setup` on first run). PlumTouch does the
-  actual enrolment and the monitored read-only check of macOS-shared storage;
-  WayTouch never creates or stores fingerprints itself.
-- **`waytouch doctor`** — checks the sensor/driver/fprintd/locker setup.
+WayTouch is the **display layer** on top of
+**[PlumTouch](https://github.com/B4nJuice/PlumTouch)**, which provides the Secure
+Enclave kernel driver, the fprintd stack and the **monitored enrolment**.
+PlumTouch creates and stores fingerprints; WayTouch connects them to your lock
+screen and gives you a window to manage them.
 
-## Requires PlumTouch first
+## Status: working on real hardware ✅
 
-WayTouch does nothing on its own. Install and set up
-**[PlumTouch](https://github.com/B4nJuice/PlumTouch)** (kernel driver + fprintd +
-monitored enrolment) first, then install WayTouch for the lock-screen piece. See
-[`docs/INSTALL.md`](docs/INSTALL.md).
+On a MacBook Air M1 (J313) with Hyprland + hyprlock:
 
-## Safety
+| Checked on the machine | Result |
+| --- | --- |
+| `waytouch lock enable` → hyprlock unlocks with a finger | ✅ |
+| Password still unlocks the lock screen | ✅ |
+| Touch ID window: lists the enrolled fingers, sensor and PAM status | ✅ |
+| Window follows light/dark, accent colour and a custom GTK theme | ✅ (rendered and checked) |
+| macOS Touch ID still works afterwards | ✅ |
 
-- WayTouch **never writes to the Secure Enclave or the partition**. It only edits
-  lock-screen PAM files, which are backed up (`*.waytouch.bak`) and removed by
-  `waytouch lock disable`. Your password always works.
-- Enrolment (creating/storing fingerprints) is PlumTouch's, and is monitored
-  there: the guard (`xart_guard=1`) refuses to rewrite any record that predates
-  Linux, failing closed rather than touching macOS's data.
-- Never restore an old gigalocker image over the partition — see PlumTouch's
-  [runbook](https://github.com/B4nJuice/PlumTouch/blob/main/docs/DECISION-AND-RUNBOOK.md).
+New in 0.2.0, and so far exercised only up to the password/consent prompt (the
+underlying `plumtouch-enroll` is the same as the CLI): **Add** and **Remove** in
+the window. The window, the installer and the package are checked by CI on every
+change, including an offscreen render of the window in each appearance mode.
 
 ## Install
 
-Install **[PlumTouch](https://github.com/B4nJuice/PlumTouch) first**, then get
-WayTouch one of these ways:
-
-**a) From a GitHub Release (quickest)** — download `waytouch-<ver>-any.pkg.tar.zst`
-from [Releases](https://github.com/B4nJuice/WayTouch/releases), then:
+**New machine:** use PlumTouch's installer. It installs WayTouch by default
+(`--minimal` leaves it out):
 
 ```sh
-sudo pacman -U waytouch-*.pkg.tar.zst
+bash plumtouch-install.sh
 ```
 
-**b) Via pacman, from a local repo (private, gets upgrades)** — see
-[Install with pacman](docs/INSTALL.md#install-with-pacman-local-repo). In short:
-once a `[touchid]` local repo holds the packages, `sudo pacman -S waytouch`
-pulls `plumtouch` in as a dependency automatically.
+**PlumTouch already installed:** download `waytouch-install.sh` from the
+[latest release](https://github.com/B4nJuice/WayTouch/releases/latest) and run:
 
-**c) Build it yourself** — pure userspace, `makepkg -df`; see
+```sh
+bash waytouch-install.sh            # install + lock screen + polkit agent + quick fallback
+bash waytouch-install.sh --no-lock  # install only
+bash waytouch-install.sh --dry-run  # show the plan, change nothing
+bash waytouch-install.sh --uninstall
+```
+
+The installer: installs the package (CLI, the Touch ID window, a menu entry, a
+polkit rule); on Hyprland, installs and starts **hyprpolkitagent** if no polkit
+agent runs (the window needs one to ask for your password or finger); wires the
+lock screen; and sets the quick password fallback (`max-tries=1 timeout=10`) on
+`sudo` and the locker. Every PAM file is backed up first.
+
+By hand: `sudo pacman -U waytouch-*.pkg.tar.zst && sudo waytouch lock enable`.
+Pacman local repo and building: [`docs/INSTALL.md`](docs/INSTALL.md),
 [`docs/BUILDING.md`](docs/BUILDING.md).
 
-## Usage
+## The Touch ID window
 
-```sh
-# fingerprints are created/stored by PlumTouch; this hands over to it:
-sudo waytouch enroll [finger]    # e.g. left-index-finger (default: right-index-finger)
+Open **Touch ID** from your app launcher, or run `waytouch manage`.
 
-# turn fingerprint unlock on/off for your Wayland lock screen (hyprlock, …):
-sudo waytouch lock enable        # password stays a working fallback
-sudo waytouch lock disable       # revert (restores the PAM backup)
-waytouch lock status             # which lockers are wired
+- **Status** — sensor detected, Touch ID for sudo/login/polkit, and a switch for
+  **lock-screen unlock** (`waytouch lock enable|disable` behind the scenes).
+- **Fingerprints** — every enrolled finger with **Test** (a real fprintd verify,
+  exactly what sudo or the lock screen does) and **Remove**; **+** to add one.
+- **Add / Remove** run PlumTouch's monitored `plumtouch-enroll` through polkit:
+  you confirm, authenticate, touch the sensor, and the window streams the log
+  and ends with PlumTouch's verdict on the storage shared with macOS —
+  **OK**, **REVIEW** or **STOP**.
+- On a machine where Touch ID is not set up yet, it offers to run the first
+  setup (`plumtouch-setup`) in a terminal.
 
-waytouch doctor                  # check sensor, driver, fprintd and lockers
+`waytouch list` prints the same information without a window.
+
+### Appearance — follows your theme
+
+By default the window follows **your system**: light/dark and the accent colour
+from your desktop settings (xdg-desktop-portal / gsettings), and the **GTK theme
+you chose** (`GTK_THEME`, `~/.config/gtk-4.0/settings.ini` or
+`gsettings … gtk-theme`) when it ships a `gtk-4.0` stylesheet. It switches live
+when your desktop flips between light and dark.
+
+You can override it in the window's **Appearance** section, or in
+`~/.config/waytouch/manager.ini`:
+
+```ini
+[appearance]
+color-scheme = system   ; system | light | dark
+accent       = system   ; system | blue | teal | green | yellow | orange | red | pink | purple | slate | #rrggbb
+gtk-theme    = system   ; system (your GTK theme, if any) | adwaita | <theme name>
+css          =          ; optional path to an extra stylesheet, loaded last
 ```
 
-After `lock enable`, lock your session and touch the sensor — it unlocks; typing
-your password still works. Nothing is written to the Secure Enclave by WayTouch.
+or for one run: `waytouch manage --color-scheme dark --accent "#e5a50a"`.
+
+## Command line
+
+```sh
+waytouch manage                  # the Touch ID window
+waytouch list                    # enrolled fingers + what uses Touch ID
+sudo waytouch lock enable        # fingerprint unlock for installed Wayland lockers
+sudo waytouch lock disable       # back to password only
+waytouch lock status
+waytouch doctor                  # check sensor, driver, fprintd, lockers
+waytouch enroll [finger]         # hands over to PlumTouch's plumtouch-enroll
+```
+
+## Safety
+
+- WayTouch **never writes to the Secure Enclave or the disk partition**. It edits
+  lock-screen PAM files only, with a backup (`*.waytouch.bak`), and
+  `waytouch lock disable` removes exactly its line. The password stays in the
+  PAM stack as the fallback.
+- Adding or removing a finger is **PlumTouch's** job, done by
+  `plumtouch-enroll`: read-only image of the macOS-shared storage before and
+  after, record-by-record diff, and the kernel guard (`xart_guard=1`) refuses to
+  rewrite macOS's own records. The window only starts it and shows its output.
+- The polkit rule allows exactly two programs (`/usr/bin/plumtouch-enroll`,
+  `/usr/bin/waytouch`), and only after administrator authentication.
+
+## Requirements
+
+Apple M1 MacBook Air (J313) with [PlumTouch](https://github.com/B4nJuice/PlumTouch)
+set up; Arch Linux ARM; a Wayland lock screen; GTK 4, libadwaita ≥ 1.6 and
+PyGObject for the window (pulled in by the package).
 
 ## Related
 
 - **[PlumTouch](https://github.com/B4nJuice/PlumTouch)** — the kernel driver,
-  SEP safety guard, and `sudo`/login integration this project builds on.
+  Secure Enclave safety guard, monitored enrolment and `sudo`/login integration
+  this project builds on.
 
 ## License
 
-GPL-2.0. See [`LICENSE`](LICENSE) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
+GPL-2.0-only. See [`LICENSE`](LICENSE) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).

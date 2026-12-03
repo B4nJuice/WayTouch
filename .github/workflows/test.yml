@@ -1,6 +1,8 @@
 name: tests
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 jobs:
@@ -8,12 +10,61 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install shellcheck
-        run: sudo apt-get update && sudo apt-get install -y shellcheck
-      - name: Syntax + shellcheck
+      - name: Install linters
+        run: sudo apt-get update && sudo apt-get install -y shellcheck desktop-file-utils libxml2-utils
+      - name: Shell — syntax + shellcheck (waytouch CLI, installer)
         run: |
-          bash -n waytouch
-          shellcheck -S warning waytouch
+          bash -n waytouch && bash -n install.sh
+          shellcheck -S warning waytouch install.sh
+      - name: Manager — byte-compile, --help, --version
+        run: |
+          python3 -m py_compile waytouch-manager
+          python3 waytouch-manager --help
+          python3 waytouch-manager --version
+      - name: Desktop entry and polkit policy are valid
+        run: |
+          desktop-file-validate io.github.b4njuice.WayTouch.desktop
+          xmllint --noout org.waytouch.policy
+
+  manager-headless:
+    # Builds the real GTK4/libadwaita window offscreen (Broadway backend, no
+    # screen) with each appearance setting, so a broken widget or theme path
+    # fails CI. fprintd is absent here: the window must still open and say so.
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+    steps:
+      - name: Install GTK4, libadwaita, PyGObject
+        run: |
+          sed -i '/^\[options\]/a DisableSandbox' /etc/pacman.conf
+          pacman -Syu --noconfirm --needed --disable-sandbox python python-gobject gtk4 libadwaita dbus procps-ng
+      - uses: actions/checkout@v4
+      - name: Open the window in every appearance mode
+        run: |
+          gtk4-broadwayd :5 & sleep 1
+          export GDK_BACKEND=broadway BROADWAY_DISPLAY=:5
+          R="dbus-run-session -- python3 tests/render_manager.py waytouch-manager"
+          $R out-system.png
+          $R out-dark.png color-scheme=dark accent=orange
+          $R out-light.png color-scheme=light accent=#9141ac gtk-theme=adwaita
+          ls -la out-*.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manager-screenshots
+          path: out-*.png
+
+  installer-dry-run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: --help, option errors and the dry-run plan
+        run: |
+          bash install.sh --help
+          if bash install.sh --bogus; then echo "should fail"; exit 1; fi
+          bash install.sh --dry-run --yes | tee plan.txt
+          grep -q 'waytouch lock enable' plan.txt
+          bash install.sh --dry-run --yes --no-lock | tee plan2.txt
+          ! grep -q 'waytouch lock enable' plan2.txt
 
   build:
     runs-on: ubuntu-latest
@@ -32,10 +83,10 @@ jobs:
         run: |
           cp -r "$GITHUB_WORKSPACE" /home/builder/src
           chown -R builder:builder /home/builder/src
-          # -d: skip the dependency check. Runtime deps plumtouch/fprintd are not
-          # in any repo, and the package has no build step (pure script), so we
-          # only need to produce the .pkg.tar — not install anything.
+          # -d: skip the dependency check. plumtouch is not in any repo and the
+          # package has no build step (scripts only): we only produce the .pkg.tar.
           sudo -u builder bash -lc 'cd ~/src && makepkg -df --noconfirm --skipchecksums'
+          tar -tf /home/builder/src/waytouch-*.pkg.tar.* | grep -E 'usr/bin/waytouch-manager|applications/.*desktop|polkit-1/actions'
       - uses: actions/upload-artifact@v4
         with:
           name: waytouch-package

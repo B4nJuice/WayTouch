@@ -4,6 +4,17 @@ WayTouch sits on top of [PlumTouch](https://github.com/B4nJuice/PlumTouch).
 Install and set up PlumTouch **first** (its kernel driver + fprintd + the first
 monitored enrolment), then add WayTouch for the lock screen.
 
+## Quickest: the installers
+
+- New machine: `bash plumtouch-install.sh` from
+  [PlumTouch's releases](https://github.com/B4nJuice/PlumTouch/releases) installs
+  PlumTouch **and** WayTouch (`--minimal` to leave WayTouch out).
+- PlumTouch already there: `bash waytouch-install.sh` from
+  [WayTouch's releases](https://github.com/B4nJuice/WayTouch/releases)
+  (`--no-lock`, `--dry-run`, `--uninstall`, `--from DIR`).
+
+The steps below are the same thing by hand.
+
 ## 1. PlumTouch first
 
 Follow [PlumTouch's install guide](https://github.com/B4nJuice/PlumTouch/blob/main/docs/INSTALL.md):
@@ -14,15 +25,18 @@ finger, monitored). Keep `linux-asahi` as the fallback boot entry.
 ## 2. Build or download the WayTouch package
 
 From CI (the `build`/`tests` workflow artifact) or locally (`makepkg -f`, see
-[BUILDING.md](BUILDING.md)). You get `waytouch-0.1.0-1-any.pkg.tar.*`.
+[BUILDING.md](BUILDING.md)). You get `waytouch-0.2.0-1-any.pkg.tar.*`.
 
 ## 3. Install
 
 ```sh
-sudo pacman -U waytouch-0.1.0-1-any.pkg.tar.zst
+sudo pacman -U waytouch-0.2.0-1-any.pkg.tar.zst
 ```
 
-`pacman` will require `plumtouch` and `fprintd` to be installed already (step 1).
+`pacman` will require `plumtouch` and `fprintd` to be installed already (step 1),
+and pulls in `python-gobject`, `gtk4` and `libadwaita` for the Touch ID window.
+On Hyprland also install a polkit agent so the window can ask for
+authentication: `sudo pacman -S hyprpolkitagent && systemctl --user enable --now hyprpolkitagent`.
 
 ## 4. Enrol a finger (optional — PlumTouch does the enrolling)
 

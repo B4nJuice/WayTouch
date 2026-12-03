@@ -35,6 +35,8 @@ jobs:
           sudo -u builder bash -lc 'cd ~/src && makepkg -df --noconfirm --skipchecksums'
           mkdir -p "$GITHUB_WORKSPACE/dist"
           cp /home/builder/src/waytouch-*.pkg.tar.* "$GITHUB_WORKSPACE/dist/"
+          cp install.sh "$GITHUB_WORKSPACE/dist/waytouch-install.sh"
+          cd "$GITHUB_WORKSPACE/dist" && sha256sum * > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: waytouch-package
@@ -56,11 +58,11 @@ jobs:
           generate_release_notes: true
           files: dist/*
           body: |
-            WayTouch — Touch ID at the Wayland lock screen (display layer, built on PlumTouch).
+            WayTouch — Touch ID at the Wayland lock screen and a "Touch ID" window to
+            list, test, add and remove fingerprints, on the Apple M1 MacBook Air (built on PlumTouch).
 
-            Install (after PlumTouch):
-            ```sh
-            sudo pacman -U waytouch-*.pkg.tar.zst
-            sudo waytouch lock enable
-            ```
-            See the README for usage and the pacman local-repo option. Not yet hardware-tested.
+            **New install:** use PlumTouch's installer — it installs WayTouch by default.
+            **Already have PlumTouch:** download `waytouch-install.sh` and run `bash waytouch-install.sh`.
+
+            Tested end to end on a MacBook Air M1 (J313) with hyprlock: fingerprint unlock,
+            password fallback, and macOS Touch ID still working afterwards.
