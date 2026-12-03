@@ -10,7 +10,7 @@
 # the actual enrolment. See https://github.com/B4nJuice/PlumTouch
 set -euo pipefail
 
-VERSION=0.1.0
+VERSION=0.2.0
 MARK="# WAYTOUCH"
 # Wayland screen-lockers whose PAM service we manage, if present.
 LOCKERS=(hyprlock swaylock gtklock waylock)
@@ -34,6 +34,8 @@ WayTouch $VERSION — Touch ID at the Wayland lock screen (the display layer)
   waytouch lock status       show which lockers are wired
   waytouch doctor            check sensor, driver, fprintd and lockers
   waytouch enroll [finger]   enrol a fingerprint — handed over to PlumTouch
+  waytouch manage            open the fingerprint manager (list, test, add, remove)
+  waytouch list              print enrolled fingerprints and what uses them
 
 Fingerprints are created and stored by PlumTouch; WayTouch only connects them to
 your lock screen. Your password stays a working fallback everywhere.
@@ -134,6 +136,8 @@ main() {
       esac ;;
     enroll) do_enroll "${1:-}" ;;
     doctor) do_doctor ;;
+    manage|gui) exec /usr/bin/waytouch-manager "$@" ;;
+    list) exec /usr/bin/waytouch-manager --list ;;
     -h|--help|help|"") usage ;;
     -V|--version) echo "waytouch $VERSION" ;;
     *) err "unknown command: $cmd"; usage; exit 2 ;;

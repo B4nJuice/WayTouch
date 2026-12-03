@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Touch ID
+GenericName=Fingerprint manager
+Comment=Add, test and remove Touch ID fingerprints; unlock the lock screen with Touch ID
+Exec=waytouch-manager
+Icon=auth-fingerprint-symbolic
+Terminal=false
+Categories=Settings;Security;GTK;
+Keywords=fingerprint;touchid;fprintd;lock;hyprlock;biometric;
+StartupNotify=true
