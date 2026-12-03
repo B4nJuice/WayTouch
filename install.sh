@@ -63,7 +63,9 @@ if [ "$UNINSTALL" = 1 ]; then
 fi
 
 # ----------------------------------------------------------------- pre-checks
-command -v pacman >/dev/null || die "this installer is for Arch Linux ARM (pacman not found)"
+if [ "$DRY" = 0 ]; then
+  command -v pacman >/dev/null || die "this installer is for Arch Linux ARM (pacman not found)"
+fi
 if ! pacman -Q plumtouch >/dev/null 2>&1; then
   [ "$DRY" = 1 ] || die "PlumTouch is not installed. Install it first — its installer also installs WayTouch:
      https://github.com/B4nJuice/PlumTouch#install"
@@ -80,7 +82,8 @@ fetch_pkg() {  # -> path of waytouch-*.pkg.tar.* in $1
     local t=$TAG; [ "$t" = latest ] && t=$(gh release view -R "$REPO" --json tagName -q .tagName)
     gh release download "$t" -R "$REPO" -p 'waytouch-*.pkg.tar.*' -D "$dir" --clobber >&2
   else
-    local api="https://api.github.com/repos/$REPO/releases/$([ "$TAG" = latest ] && echo latest || echo "tags/$TAG")"
+    local api="https://api.github.com/repos/$REPO/releases/latest"
+    [ "$TAG" = latest ] || api="https://api.github.com/repos/$REPO/releases/tags/$TAG"
     local url
     url=$(curl -fsSL "$api" | python3 -c 'import json,sys
 for a in json.load(sys.stdin)["assets"]:
