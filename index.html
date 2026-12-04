@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WayTouch — Touch ID lock screen for Asahi Linux on the M1 MacBook Air</title>
+<meta name="description" content="Unlock hyprlock, swaylock, gtklock or waylock with the built-in Touch ID fingerprint sensor on Asahi Linux (Arch Linux ARM) on the Apple M1 MacBook Air, and manage fingerprints in a GTK4 window. Built on PlumTouch.">
+<link rel="canonical" href="https://b4njuice.github.io/WayTouch/">
+<!-- google-site-verification et msvalidate.01 à ajouter ici -->
+<meta property="og:type" content="website">
+<meta property="og:title" content="WayTouch — Touch ID lock screen for Asahi Linux on the M1 MacBook Air">
+<meta property="og:description" content="Unlock your Wayland lock screen with the M1 MacBook Air's Touch ID sensor on Asahi Linux. Password always keeps working.">
+<meta property="og:url" content="https://b4njuice.github.io/WayTouch/">
+<meta property="og:image" content="https://raw.githubusercontent.com/B4nJuice/WayTouch/main/docs/img/manager-light.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="WayTouch — Touch ID lock screen for Asahi Linux on the M1 MacBook Air">
+<meta name="twitter:description" content="Unlock your Wayland lock screen with the M1 MacBook Air's Touch ID sensor on Asahi Linux. Password always keeps working.">
+<meta name="twitter:image" content="https://raw.githubusercontent.com/B4nJuice/WayTouch/main/docs/img/manager-light.png">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareSourceCode",
+  "name": "WayTouch",
+  "description": "Touch ID for the Wayland lock screen (hyprlock, swaylock, gtklock, waylock) on the Apple M1 MacBook Air under Asahi Linux / Arch Linux ARM, plus a GTK4/libadwaita window to list, test, add and remove fingerprints. Built on PlumTouch.",
+  "codeRepository": "https://github.com/B4nJuice/WayTouch",
+  "url": "https://b4njuice.github.io/WayTouch/",
+  "license": "https://spdx.org/licenses/GPL-2.0-only.html",
+  "programmingLanguage": ["Python", "Shell"],
+  "operatingSystem": "Linux",
+  "author": {"@type": "Person", "name": "B4nJuice", "url": "https://github.com/B4nJuice"}
+}
+</script>
+<style>
+  :root { color-scheme: light dark; --fg:#1d1d1f; --bg:#fff; --mute:#555; --line:#ddd; --accent:#0a5bd3; }
+  @media (prefers-color-scheme: dark) { :root { --fg:#eee; --bg:#151515; --mute:#aaa; --line:#333; --accent:#6ea8ff; } }
+  body { font: 17px/1.6 system-ui, sans-serif; color: var(--fg); background: var(--bg); max-width: 46rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+  h1 { font-size: 1.9rem; line-height: 1.25; margin-bottom: .5rem; }
+  h2 { margin-top: 2.5rem; border-bottom: 1px solid var(--line); padding-bottom: .3rem; }
+  a { color: var(--accent); }
+  code, pre { font-family: ui-monospace, monospace; font-size: .9em; }
+  pre { background: color-mix(in srgb, var(--fg) 7%, transparent); padding: .8rem 1rem; overflow-x: auto; border-radius: 6px; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { border: 1px solid var(--line); padding: .4rem .6rem; text-align: left; vertical-align: top; }
+  .lead { font-size: 1.1rem; color: var(--mute); }
+  .warn { border-left: 4px solid #d97706; padding: .5rem 1rem; background: color-mix(in srgb, #d97706 10%, transparent); }
+  img { max-width: 100%; height: auto; }
+  dt { font-weight: 600; margin-top: 1rem; }
+  dd { margin-left: 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>WayTouch — Touch ID lock screen for Asahi Linux on the M1 MacBook Air</h1>
+  <p class="lead">Use the built-in Touch ID fingerprint sensor on Asahi Linux (Arch Linux ARM) to unlock the Wayland lock screen (hyprlock, swaylock, gtklock, waylock) and manage your fingerprints from a GTK4 window. Your password always keeps working.</p>
+  <p><a href="https://github.com/B4nJuice/WayTouch">Source code on GitHub</a> · <a href="https://github.com/B4nJuice/WayTouch/releases/latest">Latest release</a> · <a href="https://github.com/B4nJuice/PlumTouch">PlumTouch</a> · GPL-2.0</p>
+</header>
+
+<main>
+<p><img src="https://raw.githubusercontent.com/B4nJuice/WayTouch/main/docs/img/manager-light.png" width="420" alt="The WayTouch Touch ID window listing enrolled fingerprints"></p>
+
+<p>WayTouch is the display layer on top of <a href="https://github.com/B4nJuice/PlumTouch">PlumTouch</a>, which provides the Secure Enclave kernel driver, the fprintd stack and the monitored enrolment. PlumTouch creates and stores fingerprints; WayTouch connects them to your lock screen and gives you a window to manage them.</p>
+
+<h2>Status: working on real hardware</h2>
+<p>On a MacBook Air M1 (J313) with Hyprland + hyprlock:</p>
+<table>
+  <tr><th>Checked on the machine</th><th>Result</th></tr>
+  <tr><td><code>waytouch lock enable</code> → hyprlock unlocks with a finger</td><td>✅</td></tr>
+  <tr><td>Password still unlocks the lock screen</td><td>✅</td></tr>
+  <tr><td>Touch ID window: lists the enrolled fingers, sensor and PAM status</td><td>✅</td></tr>
+  <tr><td>Window follows light/dark, accent colour and a custom GTK theme</td><td>✅ (rendered and checked)</td></tr>
+  <tr><td>macOS Touch ID still works afterwards</td><td>✅</td></tr>
+</table>
+<p>New in 0.2.0, and so far exercised only up to the password/consent prompt: <strong>Add</strong> and <strong>Remove</strong> in the window. swaylock, gtklock and waylock are wired the same way through PAM but have not been checked on hardware.</p>
+
+<h2>Supported hardware</h2>
+<ul>
+  <li><strong>Supported:</strong> MacBook Air M1 2020 (J313 / T8103), Arch Linux ARM with <code>linux-asahi</code>, with PlumTouch set up.</li>
+  <li>Other M1 machines (J274 Mac mini, J293 MacBook Pro 13") are untested; M2 and later are out of scope.</li>
+  <li>Fedora Asahi Remix: not packaged (pacman / PKGBUILD only).</li>
+</ul>
+
+<h2>Install</h2>
+<p><strong>New machine:</strong> use PlumTouch's installer, which installs WayTouch by default (<code>--minimal</code> leaves it out):</p>
+<pre>bash plumtouch-install.sh</pre>
+<p><strong>PlumTouch already installed:</strong></p>
+<pre>curl -fLO https://github.com/B4nJuice/WayTouch/releases/latest/download/waytouch-install.sh
+bash waytouch-install.sh</pre>
+<p>Options: <code>--no-lock</code>, <code>--dry-run</code>, <code>--uninstall</code>. Every PAM file is backed up first. Details: <a href="https://github.com/B4nJuice/WayTouch/blob/main/docs/INSTALL.md">docs/INSTALL.md</a>.</p>
+
+<h2>Risks — read before installing</h2>
+<div class="warn">
+  <p><strong>No warranty.</strong> The Touch ID stack (PlumTouch) touches Secure Enclave storage shared with macOS. You accept the risk.</p>
+  <ul>
+    <li>WayTouch itself never writes to the Secure Enclave or the disk partition: it only edits lock-screen PAM files, with a backup, and <code>sudo waytouch lock disable</code> reverts it.</li>
+    <li>Adding or removing a finger is done by PlumTouch's monitored enroller, under the kernel guard (<code>xart_guard=1</code>). A refused write fails closed: the enclave stops answering until reboot.</li>
+    <li>Run enrolment on AC power. Keep <code>linux-asahi</code> as the fallback boot entry. Never restore an old image over the partition.</li>
+  </ul>
+  <p>Read <a href="https://github.com/B4nJuice/WayTouch/blob/main/docs/SAFETY.md">SAFETY.md</a> and PlumTouch's <a href="https://github.com/B4nJuice/PlumTouch/blob/main/docs/DECISION-AND-RUNBOOK.md">decision &amp; runbook</a> first.</p>
+</div>
+
+<h2>FAQ</h2>
+<dl>
+  <dt>Does Touch ID work on Asahi Linux?</dt>
+  <dd>Not in official Asahi Linux, where Touch ID support is still listed as TBA. Yes on the M1 MacBook Air (J313) with PlumTouch; WayTouch adds lock-screen unlock and the fingerprint window on top.</dd>
+  <dt>Does it work on Fedora Asahi Remix?</dt>
+  <dd>No: WayTouch and PlumTouch are packaged for Arch Linux ARM only (pacman / PKGBUILD).</dd>
+  <dt>Which Macs are supported?</dt>
+  <dd>The MacBook Air M1 2020 (J313 / T8103). Other M1 machines are untested; M2 and later are out of scope.</dd>
+  <dt>Which lock screens?</dt>
+  <dd>hyprlock is tested on the machine; swaylock, gtklock and waylock are wired the same way through PAM but not yet checked on hardware.</dd>
+  <dt>Does my password still work?</dt>
+  <dd>Yes. WayTouch adds a <code>sufficient</code> fingerprint line above the existing password line, and <code>sudo waytouch lock disable</code> removes it.</dd>
+</dl>
+
+<h2>Related projects</h2>
+<ul>
+  <li><a href="https://github.com/B4nJuice/PlumTouch">PlumTouch</a> — kernel driver, safety guard, monitored enrolment, sudo/login.</li>
+  <li><a href="https://github.com/paid4j/touchid-asahi-m1">paid4j/touchid-asahi-m1</a> — J313 port of the SEP driver.</li>
+  <li><a href="https://github.com/aurora-silicon/linux">aurora-silicon/linux</a> — Secure Enclave driver and xART guard.</li>
+  <li><a href="https://github.com/aurora-silicon/alarm-aurora">aurora-silicon/alarm-aurora</a> — Arch Linux ARM packages for the aurora stack.</li>
+</ul>
+</main>
+
+<footer><p><a href="https://github.com/B4nJuice/WayTouch">github.com/B4nJuice/WayTouch</a> · GPL-2.0-only</p></footer>
+</body>
+</html>
