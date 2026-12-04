@@ -10,7 +10,7 @@
 # the actual enrolment. See https://github.com/B4nJuice/PlumTouch
 set -euo pipefail
 
-VERSION=0.2.0
+VERSION=0.3.0
 MARK="# WAYTOUCH"
 # Wayland screen-lockers whose PAM service we manage, if present.
 LOCKERS=(hyprlock swaylock gtklock waylock)
@@ -32,6 +32,9 @@ WayTouch $VERSION — Touch ID at the Wayland lock screen (the display layer)
   waytouch lock enable       wire installed Wayland lockers for fingerprint unlock
   waytouch lock disable      remove WayTouch's PAM lines (revert)
   waytouch lock status       show which lockers are wired
+  waytouch sudo enable       Touch ID for sudo: silent, no timeout, finger or password
+  waytouch sudo disable      back to PlumTouch's sudo line (revert)
+  waytouch sudo status       show whether sudo uses WayTouch
   waytouch doctor            check sensor, driver, fprintd and lockers
   waytouch enroll [finger]   enrol a fingerprint — handed over to PlumTouch
   waytouch manage            open the fingerprint manager (list, test, add, remove)
@@ -96,6 +99,41 @@ lock_status() {
   done
 }
 
+# sudo: pam_waytouch.so listens for the finger for as long as the normal
+# password prompt is open, prints nothing else, and never times out.
+SUDO_PAM=$PAMDIR/sudo
+SUDO_MOD=/usr/lib/security/pam_waytouch.so
+OFF="#WAYTOUCH-OFF "
+
+sudo_enable() {
+  need_root "sudo enable"
+  [ -f "$SUDO_MOD" ] || { err "$SUDO_MOD missing — reinstall the waytouch package"; exit 1; }
+  [ -f "$SUDO_PAM" ] || { err "no $SUDO_PAM"; exit 1; }
+  if grep -qF "$MARK" "$SUDO_PAM"; then ok "sudo: already enabled"; return 0; fi
+  cp -a "$SUDO_PAM" "$SUDO_PAM.waytouch.bak"
+  # Park the old pam_fprintd line (it would prompt and time out first), then
+  # put ours before the first auth line; the password stack stays the fallback.
+  awk -v mark="$MARK" -v off="$OFF" '
+    /^[[:space:]]*-?auth[[:space:]].*pam_fprintd\.so/ { print off $0; next }
+    !done && /^[[:space:]]*-?auth[[:space:]]/ {
+      print "-auth      sufficient   pam_waytouch.so max-tries=-1 timeout=-1    " mark; done=1 }
+    { print }' "$SUDO_PAM" > "$SUDO_PAM.new" && mv "$SUDO_PAM.new" "$SUDO_PAM"
+  ok "sudo: silent Touch ID enabled (backup at $SUDO_PAM.waytouch.bak)"
+  say "Run sudo: touch the sensor any time, or just type your password."
+}
+
+sudo_disable() {
+  need_root "sudo disable"
+  grep -qF "$MARK" "$SUDO_PAM" 2>/dev/null || { warn "sudo: nothing to revert"; return 0; }
+  sed -i -e "\|$MARK\$|d" -e "s|^$OFF||" "$SUDO_PAM"
+  ok "sudo: back to the previous fingerprint/password setup"
+}
+
+sudo_status() {
+  if grep -qF "$MARK" "$SUDO_PAM" 2>/dev/null; then ok "sudo: silent Touch ID ENABLED"
+  else say "  sudo: not managed by WayTouch"; fi
+}
+
 do_enroll() {
   # WayTouch does not create fingerprints; PlumTouch does. Hand over.
   if [ -x "$PT_ENROLL" ]; then
@@ -121,7 +159,7 @@ do_doctor() {
   local any=1
   for l in "${LOCKERS[@]}"; do command -v "$l" >/dev/null 2>&1 && { say "  locker: $l"; any=0; }; done
   [ "$any" -eq 0 ] || warn "no supported Wayland locker installed"
-  say ""; lock_status
+  say ""; lock_status; sudo_status
 }
 
 main() {
@@ -133,6 +171,13 @@ main() {
         disable) lock_disable ;;
         status|"") lock_status ;;
         *) err "unknown: lock $1"; usage; exit 2 ;;
+      esac ;;
+    sudo)
+      case "${1:-}" in
+        enable) sudo_enable ;;
+        disable) sudo_disable ;;
+        status|"") sudo_status ;;
+        *) err "unknown: sudo $1"; usage; exit 2 ;;
       esac ;;
     enroll) do_enroll "${1:-}" ;;
     doctor) do_doctor ;;

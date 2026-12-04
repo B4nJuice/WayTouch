@@ -1,0 +1,35 @@
+diff --git a/pam/pam_fprintd.c b/pam/pam_fprintd.c
+index a9fe9b7..d2f6ce0 100644
+--- a/pam/pam_fprintd.c
++++ b/pam/pam_fprintd.c
+@@ -269,7 +269,8 @@ verify_result (sd_bus_message *m,
+       data->result = strdup ("Protocol error with fprintd!");
+       return 0;
+     }
+-  send_err_msg (data->pamh, msg);
++  /* WayTouch: stay silent, a retry hint would garble the password line. */
++  (void) msg;
+ 
+   return 0;
+ }
+@@ -561,9 +562,8 @@ do_verify (sd_bus *bus, verify_data *data)
+         }
+       else
+         {
+-          if (str_equal (data->result, "verify-no-match"))
+-            send_err_msg (data->pamh, _("Failed to match fingerprint"));
+-          else if (str_equal (data->result, "verify-match"))
++          /* WayTouch: no "Failed to match" message, just keep listening. */
++          if (str_equal (data->result, "verify-match"))
+             /* Simply disconnect from bus if we return PAM_SUCCESS */
+             return PAM_SUCCESS;
+         }
+@@ -738,7 +738,7 @@ prompt_pw (void *d)
+ {
+   verify_data *data = d;
+   char *pw;
+-  pam_prompt (data->pamh, PAM_PROMPT_ECHO_OFF, &pw, "Enter Password or Place finger on fingerprint reader: \n");
++  pam_prompt (data->pamh, PAM_PROMPT_ECHO_OFF, &pw, "Password: ");
+   pam_set_item (data->pamh, PAM_AUTHTOK, pw);
+   data->stop_got_pw = true;
+   if (debug)

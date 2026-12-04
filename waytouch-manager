@@ -40,7 +40,7 @@ import shutil
 import subprocess
 import sys
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 APP_ID = "io.github.b4njuice.WayTouch"
 
 FINGERS = [
@@ -110,7 +110,7 @@ def sudo_wired():
     for path in ("/etc/pam.d/sudo", "/etc/pam.d/system-auth"):
         try:
             with open(path) as f:
-                if re.search(r"^\s*-?auth\s+\S+\s+pam_fprintd\.so", f.read(), re.M):
+                if re.search(r"^\s*-?auth\s+\S+\s+pam_(fprintd|waytouch)\.so", f.read(), re.M):
                     return True
         except OSError:
             pass

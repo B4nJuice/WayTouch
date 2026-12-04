@@ -9,7 +9,7 @@
 #   bash install.sh --no-lock       install only; do not touch the lock screen
 #   bash install.sh --yes           do not ask before each step
 #   bash install.sh --dry-run       print what would happen, change nothing
-#   bash install.sh --uninstall     turn the lock screen back to password-only
+#   bash install.sh --uninstall     turn the lock screen and sudo back to the previous setup
 #                                   and remove the package
 #
 # Safe and reversible: WayTouch never writes to the Secure Enclave or the disk
@@ -56,6 +56,7 @@ SUDO=sudo; [ "$(id -u)" = 0 ] && SUDO=""
 if [ "$UNINSTALL" = 1 ]; then
   info "Turning the lock screen back to password-only…"
   command -v waytouch >/dev/null && run $SUDO waytouch lock disable || true
+  command -v waytouch >/dev/null && run $SUDO waytouch sudo disable || true
   info "Removing the waytouch package (PlumTouch and your fingerprints stay)…"
   pacman -Q waytouch >/dev/null 2>&1 && run $SUDO pacman -R waytouch || true
   info "Done."
@@ -138,8 +139,8 @@ fi
 
 # --------------------------------------------------- quick password fallback
 info "Step 4/4 — quick password fallback"
-echo "   pam_fprintd waits 30 s x 3 tries by default. This sets 1 try / 10 s on sudo and"
-echo "   the locker, so Ctrl-C (instant) or 10 s of nothing falls back to your password."
+echo "   sudo: silent Touch ID with no timeout — touch the sensor or type your password,"
+echo "   whichever you like, at the usual prompt. Lock screens: 1 try / 10 s, then password."
 tune() {
   local f=$1
   [ -f "$f" ] || return 0
@@ -150,7 +151,8 @@ tune() {
   echo "   $f: max-tries=1 timeout=10"
 }
 if ask "Apply the quick fallback?"; then
-  for f in /etc/pam.d/sudo /etc/pam.d/sudo-i /etc/pam.d/hyprlock /etc/pam.d/swaylock \
+  run $SUDO waytouch sudo enable || warn "sudo left as is (try: sudo waytouch sudo enable)"
+  for f in /etc/pam.d/hyprlock /etc/pam.d/swaylock \
            /etc/pam.d/gtklock /etc/pam.d/waylock; do tune "$f"; done
 fi
 

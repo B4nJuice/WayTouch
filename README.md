@@ -70,8 +70,10 @@ plan, change nothing), `--uninstall` (revert).
 The installer: installs the package (CLI, the Touch ID window, a menu entry, a
 polkit rule); on Hyprland, installs and starts **hyprpolkitagent** if no polkit
 agent runs (the window needs one to ask for your password or finger); wires the
-lock screen; and sets the quick password fallback (`max-tries=1 timeout=10`) on
-`sudo` and the locker. Every PAM file is backed up first.
+lock screen; turns on silent Touch ID for `sudo` (the usual password prompt,
+nothing else printed, no timeout: touch the sensor at any moment or type your
+password); and sets the quick password fallback (`max-tries=1 timeout=10`) on
+the locker. Every PAM file is backed up first.
 
 By hand: `sudo pacman -U waytouch-*.pkg.tar.zst && sudo waytouch lock enable`.
 Pacman local repo and building: [`docs/INSTALL.md`](docs/INSTALL.md),
@@ -123,6 +125,8 @@ waytouch list                    # enrolled fingers + what uses Touch ID
 sudo waytouch lock enable        # fingerprint unlock for installed Wayland lockers
 sudo waytouch lock disable       # back to password only
 waytouch lock status
+sudo waytouch sudo enable        # sudo: finger or password at the same prompt, silent, no timeout
+sudo waytouch sudo disable       # back to the previous sudo setup
 waytouch doctor                  # check sensor, driver, fprintd, lockers
 waytouch enroll [finger]         # hands over to PlumTouch's plumtouch-enroll
 ```

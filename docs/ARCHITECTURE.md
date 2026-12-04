@@ -52,6 +52,10 @@ gigalocker. WayTouch never runs `fprintd-enroll` itself. See [SAFETY.md](SAFETY.
 
 - It does not write to the disk partition or the Secure Enclave, ever.
 - It does not create, store, list or delete fingerprints — that is PlumTouch's job.
-- It does not change login, sudo or greeter PAM — also PlumTouch's job.
+- It does not change login or greeter PAM — also PlumTouch's job. The one
+  exception is opt-in: `waytouch sudo enable` swaps PlumTouch's `pam_fprintd`
+  sudo line for `pam_waytouch.so` (pam-fprint-grosshack, patched silent), which
+  listens for the finger while the normal password prompt is open, with no
+  timeout. `waytouch sudo disable` puts the old line back.
 - It does not set the guard level or load the driver (the first `enroll` hands
   over to `plumtouch-setup`, which does so, with monitoring).
