@@ -1,4 +1,8 @@
-# WayTouch — Touch ID for the Wayland lock screen on the Apple M1
+# WayTouch — Touch ID lock screen for Asahi Linux on the M1 MacBook Air
+
+Use the built-in Touch ID fingerprint sensor on Asahi Linux (Arch Linux ARM) to unlock
+the Wayland lock screen (hyprlock, swaylock, gtklock, waylock) and manage your
+fingerprints from a GTK4 window.
 
 **Unlock hyprlock, swaylock, gtklock or waylock with the built-in Touch ID
 sensor of the M1 MacBook Air under Asahi Linux, and manage your fingerprints in
@@ -142,11 +146,39 @@ Apple M1 MacBook Air (J313) with [PlumTouch](https://github.com/B4nJuice/PlumTou
 set up; Arch Linux ARM; a Wayland lock screen; GTK 4, libadwaita ≥ 1.6 and
 PyGObject for the window (pulled in by the package).
 
-## Related
+## FAQ
+
+**Does Touch ID work on Asahi Linux?** Not in official Asahi Linux, where Touch
+ID support is still listed as TBA. Yes on the M1 MacBook Air (J313) with
+[PlumTouch](https://github.com/B4nJuice/PlumTouch), which provides the Secure
+Enclave driver and fprintd stack; WayTouch adds lock-screen unlock and the
+fingerprint window on top.
+
+**Does it work on Fedora Asahi Remix?** No: WayTouch and PlumTouch are packaged
+for Arch Linux ARM only (pacman / PKGBUILD).
+
+**Which Macs are supported?** The MacBook Air M1 2020 (J313 / T8103). Other M1
+machines (J274 Mac mini, J293 MacBook Pro 13") are untested and need their own
+device tree in PlumTouch; M2 and later are out of scope.
+
+**Which lock screens?** hyprlock is tested on the machine; swaylock, gtklock and
+waylock are wired the same way through PAM but not yet checked on hardware.
+
+**Does my password still work?** Yes. WayTouch adds a `sufficient` fingerprint
+line above the existing password line, and `sudo waytouch lock disable` removes
+it.
+
+## Related projects
 
 - **[PlumTouch](https://github.com/B4nJuice/PlumTouch)** — the kernel driver,
   Secure Enclave safety guard, monitored enrolment and `sudo`/login integration
   this project builds on.
+- **[paid4j/touchid-asahi-m1](https://github.com/paid4j/touchid-asahi-m1)** —
+  the J313 (M1 MacBook Air) port of the SEP driver and its Touch ID patches.
+- **[aurora-silicon/linux](https://github.com/aurora-silicon/linux)** — the
+  Secure Enclave (SEP) driver and xART guard.
+- **[aurora-silicon/alarm-aurora](https://github.com/aurora-silicon/alarm-aurora)** —
+  Arch Linux ARM packages for the aurora Touch ID userspace stack.
 
 ## Name and forks
 
