@@ -7,7 +7,7 @@
 # test, add and remove fingerprints. Adding/removing is done by PlumTouch.
 pkgname=waytouch
 pkgver=0.3.0
-pkgrel=1
+pkgrel=2
 pkgdesc="Touch ID for the Wayland lock screen + fingerprint manager on the Apple M1 (J313), built on PlumTouch"
 arch=('aarch64')
 url="https://github.com/B4nJuice/WayTouch"
